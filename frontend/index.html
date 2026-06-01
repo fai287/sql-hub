@@ -18,25 +18,18 @@
     <nav class="nav">
       <a href="/" class="active">Problems</a>
       <a href="/cheatsheets/sql">SQL Cheat Sheet</a>
-      <a href="/cheatsheets/pyspark">PySpark</a>
-      <a href="/cheatsheets/spark-java">Spark Java</a>
     </nav>
     <div class="header-actions"></div>
   </header>
 
   <main>
     <section class="hero">
-      <h2>Practice SQL &amp; Spark like Codility</h2>
-      <p>Realistic analytics-engineer SQL and data-engineer PySpark prompts, graded against multiple hidden test cases. Solve in the editor — get instant feedback.</p>
+      <h2>Practice SQL like Codility</h2>
+      <p>Realistic analytics-engineer SQL prompts, graded against multiple hidden test cases. Solve in the editor — get instant feedback.</p>
     </section>
 
     <div class="filter-bar">
       <input id="search" placeholder="Search by title or tag…" />
-      <div class="pill-group" id="type-filters">
-        <button class="pill active" data-filter="all">All</button>
-        <button class="pill" data-filter="sql">SQL</button>
-        <button class="pill" data-filter="spark">Spark</button>
-      </div>
       <label>Difficulty
         <select id="difficulty-filter">
           <option value="">all</option>
@@ -56,7 +49,6 @@
 
   <script>
     let all = [];
-    let activeType = "all";
     let searchTerm = "";
 
     async function load() {
@@ -81,7 +73,6 @@
       const diff = document.getElementById("difficulty-filter").value;
       const tag  = document.getElementById("tag-filter").value;
       let items = all;
-      if (activeType !== "all") items = items.filter(q => q.type === activeType);
       if (diff) items = items.filter(q => q.difficulty === diff);
       if (tag)  items = items.filter(q => q.tags.includes(tag));
       if (searchTerm) {
@@ -115,13 +106,6 @@
       }[c]));
     }
 
-    document.getElementById("type-filters").addEventListener("click", (e) => {
-      if (e.target.dataset.filter) {
-        activeType = e.target.dataset.filter;
-        document.querySelectorAll("#type-filters .pill").forEach(b => b.classList.toggle("active", b === e.target));
-        render();
-      }
-    });
     document.getElementById("difficulty-filter").addEventListener("change", render);
     document.getElementById("tag-filter").addEventListener("change", render);
     document.getElementById("search").addEventListener("input", (e) => {

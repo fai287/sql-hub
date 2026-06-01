@@ -15,16 +15,7 @@ def main():
         if not ref:
             print(f"[skip] {qid} — no reference_solution")
             continue
-        if q["type"] == "sql":
-            r = run_sql(q, ref)
-        else:
-            try:
-                from backend.runner_spark import run_spark
-                r = run_spark(q, ref)
-            except Exception as e:
-                print(f"[err ] {qid}: import failed: {e}")
-                failures += 1
-                continue
+        r = run_sql(q, ref)
         if r["passed"]:
             print(f"[pass] {qid} ({len(r['results'])} cases)")
         else:

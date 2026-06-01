@@ -7,7 +7,6 @@ from pydantic import BaseModel
 
 from backend import loader
 from backend.runner_sql import run_sql
-from backend.runner_spark import run_spark
 
 FRONTEND_DIR = Path(__file__).parent.parent / "frontend"
 
@@ -41,8 +40,6 @@ def submit(qid: str, req: SubmitRequest):
         raise HTTPException(404, f"Unknown question: {qid}")
     if q["type"] == "sql":
         return run_sql(q, req.code)
-    if q["type"] == "spark":
-        return run_spark(q, req.code)
     raise HTTPException(400, f"Unknown question type: {q['type']}")
 
 
@@ -72,7 +69,7 @@ def question_page(qid: str):
 
 @app.get("/cheatsheets/{name}")
 def cheatsheet(name: str):
-    allowed = {"sql", "pyspark", "spark-java"}
+    allowed = {"sql"}
     if name not in allowed:
         raise HTTPException(404, f"Unknown cheat sheet: {name}")
     return FileResponse(str(FRONTEND_DIR / f"cheatsheet-{name}.html"))

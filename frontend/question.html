@@ -23,8 +23,6 @@
     <nav class="nav">
       <a href="/" class="active">Problems</a>
       <a href="/cheatsheets/sql">SQL</a>
-      <a href="/cheatsheets/pyspark">PySpark</a>
-      <a href="/cheatsheets/spark-java">Spark Java</a>
     </nav>
     <div class="workbench-actions">
       <button id="reset">Reset</button>
@@ -86,8 +84,7 @@
       document.getElementById("case-summary").textContent =
         `${question.sample_cases.length} visible · ${question.hidden_test_count} hidden`;
       renderSchema();
-      document.getElementById("editor-label").textContent =
-        question.type === "sql" ? "SQL (DuckDB / Postgres-like)" : "PySpark — define solve(spark, **dfs)";
+      document.getElementById("editor-label").textContent = "SQL (DuckDB / Postgres-like)";
       updateSolutionButton();
       initEditor();
     }

@@ -1,4 +1,0 @@
-# Local development deps. Installs the deployable set plus PySpark, which
-# requires Java and is too large for Vercel serverless (kept out of the bundle).
--r requirements.txt
-pyspark>=3.5

@@ -44,22 +44,12 @@ def public_view(q: dict) -> dict:
         "starter_code": q.get("starter_code", ""),
         "hidden_test_count": hidden_count,
     }
-    if q["type"] == "sql":
-        out["schema_sql"] = q["schema_sql"]
-        out["sample_cases"] = [
-            {"name": c["name"], "seed_sql": c["seed_sql"],
-             "expected_columns": c["expected_columns"],
-             "expected_rows": c["expected_rows"],
-             "order_matters": c.get("order_matters", False)}
-            for c in sample_cases
-        ]
-    else:
-        out["input_schemas"] = q.get("input_schemas", {})
-        out["sample_cases"] = [
-            {"name": c["name"], "input_datasets": c["input_datasets"],
-             "expected_columns": c["expected_columns"],
-             "expected_rows": c["expected_rows"],
-             "order_matters": c.get("order_matters", False)}
-            for c in sample_cases
-        ]
+    out["schema_sql"] = q["schema_sql"]
+    out["sample_cases"] = [
+        {"name": c["name"], "seed_sql": c["seed_sql"],
+         "expected_columns": c["expected_columns"],
+         "expected_rows": c["expected_rows"],
+         "order_matters": c.get("order_matters", False)}
+        for c in sample_cases
+    ]
     return out
