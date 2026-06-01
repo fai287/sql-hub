@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spark Java Cheat Sheet — SQL Hub</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <a href="/" style="display:flex;align-items:center;gap:10px;color:inherit;">
+        <span class="logo">SH</span><span>SQL Hub</span>
+      </a>
+    </div>
+    <nav class="nav">
+      <a href="/">Problems</a>
+      <a href="/cheatsheets/sql">SQL</a>
+      <a href="/cheatsheets/pyspark">PySpark</a>
+      <a href="/cheatsheets/spark-java" class="active">Spark Java</a>
+    </nav>
+    <div></div>
+  </header>
+
+  <main class="cheatsheet">
+    <h1>Spark Java Cheat Sheet</h1>
+    <p class="sub">Dataset / Row API. Same engine as PySpark — different syntax and stricter types.</p>
+
+    <div class="toc">
+      <h4>Contents</h4>
+      <ul>
+        <li><a href="#session">SparkSession &amp; imports</a></li>
+        <li><a href="#io">Read / write</a></li>
+        <li><a href="#types">Dataset&lt;Row&gt; vs typed</a></li>
+        <li><a href="#columns">Column expressions</a></li>
+        <li><a href="#select">select / filter / withColumn</a></li>
+        <li><a href="#agg">groupBy &amp; agg</a></li>
+        <li><a href="#joins">Joins</a></li>
+        <li><a href="#window">Window functions</a></li>
+        <li><a href="#nested">Arrays / structs / JSON</a></li>
+        <li><a href="#udf">UDFs</a></li>
+        <li><a href="#partitioning">Partitioning</a></li>
+        <li><a href="#tuning">Tuning &amp; debug</a></li>
+        <li><a href="#maven">Maven coords</a></li>
+      </ul>
+    </div>
+
+    <h2 id="session">SparkSession &amp; imports</h2>
+<pre><code>import org.apache.spark.sql.*;
+import org.apache.spark.sql.expressions.Window;
+import org.apache.spark.sql.expressions.WindowSpec;
+import static org.apache.spark.sql.functions.*;       // col, lit, sum, when, ...
+import static org.apache.spark.sql.types.DataTypes.*;
+
+SparkSession spark = SparkSession.builder()
+    .appName("etl")
+    .config("spark.sql.shuffle.partitions", 200)
+    .config("spark.sql.adaptive.enabled", true)
+    .getOrCreate();</code></pre>
+    <p>The static-import of <code>functions.*</code> is the single most important Java idiom — without it every column op needs a <code>functions.</code> prefix.</p>
+
+    <h2 id="io">Read / write</h2>
+<pre><code>// Parquet
+Dataset&lt;Row&gt; df = spark.read().parquet("s3://bucket/events/dt=2024-*");
+
+// CSV with explicit schema
+StructType schema = new StructType()
+    .add("user_id", IntegerType, false)
+    .add("ts",      StringType,  true)
+    .add("value",   DoubleType,  true);
+
+Dataset&lt;Row&gt; csv = spark.read()
+    .option("header", true)
+    .schema(schema)
+    .csv("s3://bucket/raw/*.csv");
+
+// JSON
+Dataset&lt;Row&gt; json = spark.read().option("multiLine", true).json("path/");
+
+// JDBC
+Dataset&lt;Row&gt; jdbc = spark.read().format("jdbc")
+    .option("url", "jdbc:postgresql://host/db")
+    .option("dbtable", "(SELECT * FROM big WHERE dt = '2024-01-01') t")
+    .option("partitionColumn", "id")
+    .option("lowerBound", 0).option("upperBound", 10_000_000)
+    .option("numPartitions", 32)
+    .load();
+
+// Write
+df.write()
+  .mode(SaveMode.Overwrite)
+  .partitionBy("dt")
+  .parquet("s3://bucket/clean/");</code></pre>
+
+    <h2 id="types">Dataset&lt;Row&gt; vs typed Dataset&lt;T&gt;</h2>
+    <table>
+      <thead><tr><th></th><th><code>Dataset&lt;Row&gt;</code></th><th><code>Dataset&lt;T&gt;</code></th></tr></thead>
+      <tbody>
+        <tr><td>Schema known at</td><td>runtime</td><td>compile time</td></tr>
+        <tr><td>Field access</td><td><code>row.getString(0)</code> / <code>row.getAs("name")</code></td><td><code>obj.getName()</code></td></tr>
+        <tr><td>Maps to</td><td><code>DataFrame</code> in PySpark</td><td>Scala case class / Java bean</td></tr>
+        <tr><td>Use for</td><td>everyday SQL-style ETL</td><td>typed transforms, custom encoders</td></tr>
+      </tbody>
+    </table>
+<pre><code>// Typed Dataset via Java bean
+public class Event implements Serializable {
+    private int userId; private String ts; private double value;
+    // getters + setters required
+}
+Encoder&lt;Event&gt; enc = Encoders.bean(Event.class);
+Dataset&lt;Event&gt; typed = df.as(enc);
+typed.filter((FilterFunction&lt;Event&gt;) e -&gt; e.getValue() &gt; 100);</code></pre>
+
+    <h2 id="columns">Column expressions</h2>
+<pre><code>col("user_id")
+df.col("user_id")
+lit(0); lit("EU");
+
+col("amount").multiply(1.2)
+col("amount").plus(col("tax"))
+col("amount").gt(1000)
+col("country").isin("KE", "UG", "TZ")
+
+// Conditional
+when(col("amount").gt(1000), "big")
+    .when(col("amount").gt(100),  "mid")
+    .otherwise("small");
+
+// Casts
+col("ts").cast("timestamp")
+col("amount").cast("decimal(18,2)")</code></pre>
+
+    <h2 id="select">select / filter / withColumn</h2>
+<pre><code>df.select(col("user_id"),
+          col("amount"),
+          col("amount").multiply(1.1).as("with_vat"));
+
+df.filter(col("country").equalTo("KE").and(col("amount").gt(0)));
+df.where("country = 'KE' AND amount &gt; 0");
+
+df.withColumn("day",   to_date(col("ts")))
+  .withColumn("month", date_trunc("month", col("ts")))
+  .withColumnRenamed("ts", "event_ts")
+  .drop("legacy_col");</code></pre>
+
+    <h2 id="agg">groupBy &amp; agg</h2>
+<pre><code>df.groupBy("user_id", "country")
+  .agg(
+    count("*").as("events"),
+    countDistinct("session_id").as("sessions"),
+    sum("amount").as("revenue"),
+    avg("amount").as("avg_amount"),
+    expr("percentile(amount, 0.5)").as("median"),
+    collect_set("product_id").as("products"));
+
+// Conditional aggregation
+df.agg(sum(when(col("event").equalTo("purchase"), col("amount"))).as("revenue"));</code></pre>
+
+    <h2 id="joins">Joins</h2>
+<pre><code>// Equi-join on shared key name
+orders.join(customers, "customer_id");
+
+// With join type
+orders.join(customers, "customer_id", "left");
+orders.join(customers, JavaConverters.asScalaBuffer(
+    Arrays.asList("customer_id", "region")).toSeq(), "inner");
+
+// Arbitrary condition
+orders.join(customers, orders.col("cId").equalTo(customers.col("id")), "left");
+
+// Broadcast for small dim
+import static org.apache.spark.sql.functions.broadcast;
+orders.join(broadcast(customers), "customer_id");
+
+// Anti / semi joins
+viewers.join(buyers, "user_id", "left_anti");
+viewers.join(buyers, "user_id", "left_semi");</code></pre>
+
+    <h2 id="window">Window functions</h2>
+<pre><code>WindowSpec w     = Window.partitionBy("user_id").orderBy(col("ts"));
+WindowSpec wDesc = Window.partitionBy("user_id")
+    .orderBy(col("value").desc(), col("ts").asc());
+
+df.withColumn("rn",      row_number().over(wDesc))
+  .withColumn("lag1",    lag("value", 1).over(w))
+  .withColumn("running", sum("value").over(w));
+
+// Frames
+WindowSpec trailing7 = Window.partitionBy("user_id").orderBy("ts")
+                            .rowsBetween(-6, 0);          // 7-row trailing
+WindowSpec cumulative = Window.partitionBy("user_id").orderBy("ts")
+                              .rangeBetween(Window.unboundedPreceding(), 0);</code></pre>
+
+    <h2 id="nested">Arrays, structs &amp; JSON</h2>
+<pre><code>// Array → rows
+df.select(explode(col("tags")).as("tag"));
+df.select(explode_outer(col("tags")).as("tag"));
+
+// Element access
+col("tags").getItem(0);
+array_contains(col("tags"), "premium");
+
+// Struct access (dot-path works in col())
+col("address.city");
+df.select(col("id"), col("address.*"));
+
+// Parse JSON string
+df.withColumn("payload",
+    from_json(col("payload_str"),
+              "user_id INT, items ARRAY&lt;STRING&gt;"));
+
+// Generate JSON
+df.withColumn("json", to_json(struct(col("user_id"), col("items"))));</code></pre>
+
+    <h2 id="udf">UDFs</h2>
+<pre><code>import org.apache.spark.sql.api.java.UDF1;
+
+spark.udf().register("domain_age",
+    (UDF1&lt;String, Integer&gt;) email -&gt; {
+        if (email == null || !email.contains("@")) return null;
+        return email.split("@")[1].length();
+    },
+    IntegerType);
+
+df.withColumn("dom_len", callUDF("domain_age", col("email")));
+
+// Lambda UDF without registration (use in DSL only):
+import static org.apache.spark.sql.functions.udf;
+df.withColumn("greeted",
+    udf((String s) -&gt; "Hi " + s, StringType).apply(col("name")));</code></pre>
+    <div class="callout"><b>Always prefer built-ins.</b> Java UDFs serialize-deserialize every row through the SerDe boundary and disable Catalyst pushdown. Reach for built-ins, then <code>expr("...")</code>, then UDFs.</div>
+
+    <h2 id="partitioning">Partitioning &amp; bucketing</h2>
+<pre><code>df.repartition(200, col("user_id"));     // shuffles
+df.coalesce(10);                          // collapses, no shuffle
+
+df.write().partitionBy("country", "dt").parquet("path/");
+
+df.write()
+  .bucketBy(64, "user_id")
+  .sortBy("user_id")
+  .saveAsTable("events_bucketed");</code></pre>
+
+    <h2 id="tuning">Tuning &amp; debug</h2>
+<pre><code>df.printSchema();
+df.show(20, false);
+df.explain(true);                                  // physical plan
+df.rdd().getNumPartitions();
+
+// Force a shuffle's parallelism for this stage only
+df.repartition(64);
+
+// Cache when reused
+df.cache();
+df.count();          // materialize
+df.unpersist();</code></pre>
+    <table>
+      <thead><tr><th>Setting</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>spark.sql.adaptive.enabled</code></td><td>AQE</td></tr>
+        <tr><td><code>spark.sql.adaptive.skewJoin.enabled</code></td><td>Auto-handle skewed joins</td></tr>
+        <tr><td><code>spark.sql.autoBroadcastJoinThreshold</code></td><td>Broadcast cutoff (default 10MB)</td></tr>
+        <tr><td><code>spark.sql.shuffle.partitions</code></td><td>Reducer count</td></tr>
+        <tr><td><code>spark.serializer</code></td><td>Use <code>KryoSerializer</code> for custom types</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="maven">Maven coordinates</h2>
+<pre><code>&lt;dependencies&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.apache.spark&lt;/groupId&gt;
+    &lt;artifactId&gt;spark-sql_2.12&lt;/artifactId&gt;
+    &lt;version&gt;3.5.1&lt;/version&gt;
+    &lt;scope&gt;provided&lt;/scope&gt;
+  &lt;/dependency&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.apache.spark&lt;/groupId&gt;
+    &lt;artifactId&gt;spark-core_2.12&lt;/artifactId&gt;
+    &lt;version&gt;3.5.1&lt;/version&gt;
+    &lt;scope&gt;provided&lt;/scope&gt;
+  &lt;/dependency&gt;
+&lt;/dependencies&gt;</code></pre>
+    <div class="callout"><b>Scala version matters.</b> The suffix in <code>spark-sql_2.12</code> must match the Spark cluster's Scala build. Spark 3.5+ supports Scala 2.13 (<code>_2.13</code>) too.</div>
+  </main>
+</body>
+</html>

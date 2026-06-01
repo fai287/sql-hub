@@ -1,0 +1,58 @@
+{
+  "id": "spark_anti_join",
+  "type": "spark",
+  "title": "Users who viewed but never purchased",
+  "difficulty": "easy",
+  "tags": ["anti-join", "filter", "distinct"],
+  "prompt": "You're given two DataFrames:\n\n- `views(user_id INT, product_id INT, ts STRING)`\n- `purchases(user_id INT, product_id INT, ts STRING)`\n\nReturn the **distinct list of `user_id`** values that appear in `views` but **never** appear in `purchases` (across any product, any time).\n\nOutput: a single column `user_id` (int), sorted ascending.\n\nThis is a classic **left anti-join** pattern. In production this is the kind of query you'd run to feed a retargeting campaign.",
+  "starter_code": "from pyspark.sql import functions as F\n\ndef solve(spark, views, purchases):\n    return views\n",
+  "reference_solution": "from pyspark.sql import functions as F\n\ndef solve(spark, views, purchases):\n    viewer_ids = views.select('user_id').distinct()\n    buyer_ids = purchases.select('user_id').distinct()\n    return viewer_ids.join(buyer_ids, 'user_id', 'left_anti').orderBy('user_id')",
+  "input_schemas": {
+    "views": "user_id INT, product_id INT, ts STRING",
+    "purchases": "user_id INT, product_id INT, ts STRING"
+  },
+  "test_cases": [
+    {
+      "name": "mixed",
+      "is_sample": true,
+      "input_datasets": {
+        "views": [
+          [1, 100, "2024-01-01 10:00:00"],
+          [2, 100, "2024-01-01 11:00:00"],
+          [2, 200, "2024-01-01 12:00:00"],
+          [3, 100, "2024-01-02 09:00:00"],
+          [4, 300, "2024-01-02 10:00:00"]
+        ],
+        "purchases": [
+          [2, 100, "2024-01-01 12:30:00"],
+          [3, 100, "2024-01-02 09:30:00"]
+        ]
+      },
+      "expected_columns": ["user_id"],
+      "expected_rows": [[1], [4]],
+      "order_matters": true
+    },
+    {
+      "name": "no_purchases_at_all",
+      "is_sample": false,
+      "input_datasets": {
+        "views": [[1, 1, "t"], [2, 1, "t"], [1, 2, "t"]],
+        "purchases": []
+      },
+      "expected_columns": ["user_id"],
+      "expected_rows": [[1], [2]],
+      "order_matters": true
+    },
+    {
+      "name": "all_viewers_purchased",
+      "is_sample": false,
+      "input_datasets": {
+        "views": [[1, 1, "t"], [2, 1, "t"]],
+        "purchases": [[1, 2, "t"], [2, 3, "t"]]
+      },
+      "expected_columns": ["user_id"],
+      "expected_rows": [],
+      "order_matters": true
+    }
+  ]
+}

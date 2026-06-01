@@ -1,0 +1,49 @@
+{
+  "id": "sql_funnel",
+  "type": "sql",
+  "title": "Funnel conversion: view → add_to_cart → purchase",
+  "difficulty": "medium",
+  "tags": ["analytics", "conditional-aggregation", "pivot"],
+  "prompt": "You have an `events` table:\n\n```sql\ncreate table events (\n  user_id integer not null,\n  event_type varchar not null,\n  ts timestamp not null\n);\n```\n\nThe funnel has three ordered steps: `view`, `add_to_cart`, `purchase`. A user **completes** step _N_ only if they had every previous step, **each one strictly before** the next (by `ts`). Multiple events of the same type per user are allowed; use the earliest `ts` of each type.\n\nReturn one row per step:\n\n- `step_name` (string)\n- `step_order` (int, 1..3)\n- `users_count` (int) — distinct users who completed this step\n\nSort by `step_order` ascending.",
+  "starter_code": "-- Pivot per-user min(ts) per event_type, then count downstream users.\nSELECT\n",
+  "schema_sql": "CREATE TABLE events (user_id INTEGER NOT NULL, event_type VARCHAR NOT NULL, ts TIMESTAMP NOT NULL);",
+  "reference_solution": "WITH per_user AS (\n  SELECT user_id,\n         MIN(CASE WHEN event_type = 'view'        THEN ts END) AS view_ts,\n         MIN(CASE WHEN event_type = 'add_to_cart' THEN ts END) AS cart_ts,\n         MIN(CASE WHEN event_type = 'purchase'    THEN ts END) AS purchase_ts\n  FROM events GROUP BY user_id\n)\nSELECT 'view' AS step_name, 1 AS step_order, CAST(COUNT(*) AS INTEGER) AS users_count\n  FROM per_user WHERE view_ts IS NOT NULL\nUNION ALL\nSELECT 'add_to_cart', 2, CAST(COUNT(*) AS INTEGER)\n  FROM per_user WHERE view_ts IS NOT NULL AND cart_ts > view_ts\nUNION ALL\nSELECT 'purchase', 3, CAST(COUNT(*) AS INTEGER)\n  FROM per_user WHERE view_ts IS NOT NULL AND cart_ts > view_ts AND purchase_ts > cart_ts\nORDER BY step_order;",
+  "test_cases": [
+    {
+      "name": "mixed_funnel",
+      "is_sample": true,
+      "seed_sql": "INSERT INTO events VALUES (1, 'view', TIMESTAMP '2024-01-01 10:00:00'), (1, 'add_to_cart', TIMESTAMP '2024-01-01 10:05:00'), (1, 'purchase', TIMESTAMP '2024-01-01 10:10:00'), (2, 'view', TIMESTAMP '2024-01-01 11:00:00'), (2, 'add_to_cart', TIMESTAMP '2024-01-01 11:30:00'), (3, 'view', TIMESTAMP '2024-01-02 09:00:00'), (4, 'add_to_cart', TIMESTAMP '2024-01-02 12:00:00'), (4, 'purchase', TIMESTAMP '2024-01-02 12:05:00'), (5, 'purchase', TIMESTAMP '2024-01-03 14:00:00'), (5, 'add_to_cart', TIMESTAMP '2024-01-03 15:00:00'), (5, 'view', TIMESTAMP '2024-01-03 16:00:00');",
+      "expected_columns": ["step_name", "step_order", "users_count"],
+      "expected_rows": [
+        ["view", 1, 4],
+        ["add_to_cart", 2, 2],
+        ["purchase", 3, 1]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "no_one_converts",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO events VALUES (1, 'view', TIMESTAMP '2024-01-01 10:00:00'), (2, 'view', TIMESTAMP '2024-01-02 11:00:00');",
+      "expected_columns": ["step_name", "step_order", "users_count"],
+      "expected_rows": [
+        ["view", 1, 2],
+        ["add_to_cart", 2, 0],
+        ["purchase", 3, 0]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "out_of_order_events_dont_count",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO events VALUES (10, 'add_to_cart', TIMESTAMP '2024-02-01 09:00:00'), (10, 'view', TIMESTAMP '2024-02-01 10:00:00'), (10, 'purchase', TIMESTAMP '2024-02-01 11:00:00');",
+      "expected_columns": ["step_name", "step_order", "users_count"],
+      "expected_rows": [
+        ["view", 1, 1],
+        ["add_to_cart", 2, 0],
+        ["purchase", 3, 0]
+      ],
+      "order_matters": true
+    }
+  ]
+}

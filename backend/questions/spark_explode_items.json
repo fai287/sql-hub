@@ -1,0 +1,60 @@
+{
+  "id": "spark_explode_items",
+  "type": "spark",
+  "title": "Explode order line items and count orders per item",
+  "difficulty": "easy",
+  "tags": ["array", "explode", "nested"],
+  "prompt": "You are given `orders` where each row contains an array of items in that order:\n\n- `order_id` (int)\n- `items` (array&lt;string&gt;)\n\nReturn one row per distinct item with:\n\n- `item` (string)\n- `order_count` (long) — number of distinct orders that contained this item\n\nSorted by `order_count` descending, then `item` ascending.\n\nHint: `F.explode('items')` turns an array column into one row per element.",
+  "starter_code": "from pyspark.sql import functions as F\n\ndef solve(spark, orders):\n    # explode items, then count distinct orders per item\n    return orders\n",
+  "reference_solution": "from pyspark.sql import functions as F\n\ndef solve(spark, orders):\n    return (orders.select('order_id', F.explode('items').alias('item'))\n        .groupBy('item')\n        .agg(F.countDistinct('order_id').alias('order_count'))\n        .orderBy(F.col('order_count').desc(), F.col('item').asc()))",
+  "input_schemas": {"orders": "order_id INT, items ARRAY<STRING>"},
+  "test_cases": [
+    {
+      "name": "basic",
+      "is_sample": true,
+      "input_datasets": {
+        "orders": [
+          [1, ["apple", "banana"]],
+          [2, ["apple", "cherry"]],
+          [3, ["banana"]],
+          [4, ["apple", "banana", "cherry"]]
+        ]
+      },
+      "expected_columns": ["item", "order_count"],
+      "expected_rows": [
+        ["apple", 3],
+        ["banana", 3],
+        ["cherry", 2]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "single_order_many_items",
+      "is_sample": false,
+      "input_datasets": {
+        "orders": [[1, ["x", "y", "z", "y"]]]
+      },
+      "expected_columns": ["item", "order_count"],
+      "expected_rows": [
+        ["x", 1],
+        ["y", 1],
+        ["z", 1]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "empty_arrays_skipped",
+      "is_sample": false,
+      "input_datasets": {
+        "orders": [
+          [1, []],
+          [2, ["only"]],
+          [3, []]
+        ]
+      },
+      "expected_columns": ["item", "order_count"],
+      "expected_rows": [["only", 1]],
+      "order_matters": true
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": "sql_cohort_retention",
+  "type": "sql",
+  "title": "Cohort retention by signup month",
+  "difficulty": "medium",
+  "tags": ["analytics", "date-truncation", "join", "aggregation"],
+  "prompt": "You have two tables:\n\n```sql\ncreate table users (\n  user_id  integer not null,\n  signup_date date not null\n);\n\ncreate table activity (\n  user_id integer not null,\n  event_date date not null\n);\n```\n\nFor each signup-month cohort, compute **monthly retention** for offsets 0, 1, and 2 (months after signup). Return:\n\n- `signup_month` (string, `YYYY-MM`)\n- `month_offset` (int, 0..2)\n- `retained_users` (int) — distinct cohort users active during that month\n- `cohort_size` (int) — total distinct users in that cohort\n\nA user is **active in month M** if there is any row in `activity` for them where `event_date` falls in calendar-month `M`. Sort by `signup_month` ascending, then `month_offset` ascending.\n\nReturn rows even when `retained_users` is 0, for all three offsets.",
+  "starter_code": "-- For each cohort × offset (0..2):\n--   retained = distinct users with activity in (signup_month + offset)\nSELECT\n",
+  "schema_sql": "CREATE TABLE users (user_id INTEGER NOT NULL, signup_date DATE NOT NULL); CREATE TABLE activity (user_id INTEGER NOT NULL, event_date DATE NOT NULL);",
+  "reference_solution": "WITH cohort AS (\n  SELECT user_id, strftime(signup_date, '%Y-%m') AS signup_month, DATE_TRUNC('month', signup_date) AS signup_month_d\n  FROM users\n),\noffsets AS (\n  SELECT 0 AS o UNION ALL SELECT 1 UNION ALL SELECT 2\n),\ncohort_sizes AS (\n  SELECT signup_month, COUNT(DISTINCT user_id) AS cohort_size FROM cohort GROUP BY signup_month\n),\nactive AS (\n  SELECT c.signup_month, c.signup_month_d, o.o AS month_offset, COUNT(DISTINCT a.user_id) AS retained_users\n  FROM cohort c CROSS JOIN offsets o\n  LEFT JOIN activity a ON a.user_id = c.user_id\n    AND DATE_TRUNC('month', a.event_date) = c.signup_month_d + (INTERVAL (o.o) MONTH)\n  GROUP BY c.signup_month, c.signup_month_d, o.o\n)\nSELECT a.signup_month, CAST(a.month_offset AS INTEGER) AS month_offset,\n       CAST(a.retained_users AS INTEGER) AS retained_users,\n       CAST(s.cohort_size AS INTEGER) AS cohort_size\nFROM active a\nJOIN cohort_sizes s USING (signup_month)\nORDER BY a.signup_month, a.month_offset;",
+  "test_cases": [
+    {
+      "name": "two_cohorts",
+      "is_sample": true,
+      "seed_sql": "INSERT INTO users VALUES (1, DATE '2024-01-10'), (2, DATE '2024-01-20'), (3, DATE '2024-02-05'), (4, DATE '2024-02-25'); INSERT INTO activity VALUES (1, DATE '2024-01-15'), (1, DATE '2024-02-01'), (1, DATE '2024-03-10'), (2, DATE '2024-01-22'), (2, DATE '2024-03-01'), (3, DATE '2024-02-06'), (3, DATE '2024-03-01'), (4, DATE '2024-02-26');",
+      "expected_columns": ["signup_month", "month_offset", "retained_users", "cohort_size"],
+      "expected_rows": [
+        ["2024-01", 0, 2, 2],
+        ["2024-01", 1, 1, 2],
+        ["2024-01", 2, 2, 2],
+        ["2024-02", 0, 2, 2],
+        ["2024-02", 1, 1, 2],
+        ["2024-02", 2, 0, 2]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "no_activity",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO users VALUES (1, DATE '2024-06-01'), (2, DATE '2024-06-15');",
+      "expected_columns": ["signup_month", "month_offset", "retained_users", "cohort_size"],
+      "expected_rows": [
+        ["2024-06", 0, 0, 2],
+        ["2024-06", 1, 0, 2],
+        ["2024-06", 2, 0, 2]
+      ],
+      "order_matters": true
+    }
+  ]
+}

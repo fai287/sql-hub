@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Cheat Sheet — SQL Hub</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <a href="/" style="display:flex;align-items:center;gap:10px;color:inherit;">
+        <span class="logo">SH</span><span>SQL Hub</span>
+      </a>
+    </div>
+    <nav class="nav">
+      <a href="/">Problems</a>
+      <a href="/cheatsheets/sql" class="active">SQL</a>
+      <a href="/cheatsheets/pyspark">PySpark</a>
+      <a href="/cheatsheets/spark-java">Spark Java</a>
+    </nav>
+    <div></div>
+  </header>
+
+  <main class="cheatsheet">
+    <h1>SQL Analytics Cheat Sheet</h1>
+    <p class="sub">Postgres / DuckDB flavor. The patterns interviewers actually ask about.</p>
+
+    <div class="toc">
+      <h4>Contents</h4>
+      <ul>
+        <li><a href="#joins">Joins</a></li>
+        <li><a href="#aggs">Aggregations &amp; HAVING</a></li>
+        <li><a href="#windows">Window functions</a></li>
+        <li><a href="#frames">Window frames</a></li>
+        <li><a href="#ctes">CTEs &amp; recursion</a></li>
+        <li><a href="#dates">Date / time</a></li>
+        <li><a href="#strings">Strings &amp; regex</a></li>
+        <li><a href="#nulls">NULLs</a></li>
+        <li><a href="#case">CASE / conditional agg</a></li>
+        <li><a href="#pivot">Pivoting</a></li>
+        <li><a href="#topn">Top-N per group</a></li>
+        <li><a href="#gaps">Gaps &amp; islands</a></li>
+        <li><a href="#running">Running totals</a></li>
+        <li><a href="#percentile">Median / percentiles</a></li>
+        <li><a href="#dedup">Deduplication</a></li>
+        <li><a href="#perf">Performance</a></li>
+      </ul>
+    </div>
+
+    <h2 id="joins">Joins</h2>
+    <table>
+      <thead><tr><th>Join</th><th>What it returns</th><th>When to use</th></tr></thead>
+      <tbody>
+        <tr><td><code>INNER JOIN</code></td><td>Only matching rows</td><td>Most common; you want both sides to exist</td></tr>
+        <tr><td><code>LEFT JOIN</code></td><td>All left rows; NULLs where no match</td><td>Keep all fact rows; lookup may miss</td></tr>
+        <tr><td><code>FULL JOIN</code></td><td>All rows from both sides</td><td>Reconciliation / diffing two sources</td></tr>
+        <tr><td><code>CROSS JOIN</code></td><td>Cartesian product</td><td>Pair every row with every row (calendars, salting)</td></tr>
+        <tr><td><code>LATERAL JOIN</code></td><td>Right side sees columns from left</td><td>Per-row subquery (top-N per group, etc.)</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Anti-join (rows on the left with no match)</h3>
+<pre><code>-- Idiom 1: LEFT JOIN + IS NULL
+SELECT v.user_id
+FROM viewers v
+LEFT JOIN buyers b USING (user_id)
+WHERE b.user_id IS NULL;
+
+-- Idiom 2: NOT EXISTS (often the planner's preferred form)
+SELECT user_id
+FROM viewers v
+WHERE NOT EXISTS (SELECT 1 FROM buyers b WHERE b.user_id = v.user_id);</code></pre>
+
+    <h3>Semi-join (rows on the left with at least one match, no duplication)</h3>
+<pre><code>SELECT user_id
+FROM viewers v
+WHERE EXISTS (SELECT 1 FROM buyers b WHERE b.user_id = v.user_id);</code></pre>
+
+    <h2 id="aggs">Aggregations &amp; HAVING</h2>
+<pre><code>SELECT
+  department,
+  COUNT(*)                       AS headcount,
+  COUNT(DISTINCT manager_id)     AS managers,
+  AVG(salary)                    AS avg_salary,
+  SUM(salary) FILTER (WHERE active) AS payroll,  -- conditional sum
+  MIN(hire_date), MAX(hire_date)
+FROM employees
+GROUP BY department
+HAVING COUNT(*) &gt;= 5;</code></pre>
+    <div class="callout"><b>WHERE vs HAVING:</b> WHERE filters rows <i>before</i> aggregation; HAVING filters groups <i>after</i>. Push predicates into WHERE whenever possible — much cheaper.</div>
+
+    <h2 id="windows">Window functions</h2>
+    <table>
+      <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>ROW_NUMBER()</code></td><td>1..N, ties broken arbitrarily by ORDER BY</td></tr>
+        <tr><td><code>RANK()</code></td><td>Ties share a rank, next rank skipped (1,1,3)</td></tr>
+        <tr><td><code>DENSE_RANK()</code></td><td>Ties share a rank, no gap (1,1,2)</td></tr>
+        <tr><td><code>NTILE(n)</code></td><td>Splits rows into n approximately-equal buckets</td></tr>
+        <tr><td><code>LAG(col, n, default)</code></td><td>Previous nth row's value</td></tr>
+        <tr><td><code>LEAD(col, n, default)</code></td><td>Next nth row's value</td></tr>
+        <tr><td><code>FIRST_VALUE / LAST_VALUE</code></td><td>First / last row in frame (watch frame!)</td></tr>
+        <tr><td><code>SUM / AVG / COUNT OVER</code></td><td>Running / windowed aggregates</td></tr>
+      </tbody>
+    </table>
+<pre><code>SELECT
+  user_id, event_ts, value,
+  ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY event_ts) AS event_rank,
+  value - LAG(value) OVER (PARTITION BY user_id ORDER BY event_ts) AS delta,
+  SUM(value) OVER (PARTITION BY user_id ORDER BY event_ts) AS running_total
+FROM events;</code></pre>
+
+    <h2 id="frames">Window frames</h2>
+<pre><code>-- Default frame when ORDER BY is present:
+--   RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+-- That's why SUM(...) OVER (ORDER BY ts) gives a running total.
+
+-- Trailing 7-row moving sum (regardless of ts gaps):
+SUM(amount) OVER (
+  ORDER BY ts
+  ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
+)
+
+-- Trailing 7-day moving sum (gap-aware, uses RANGE on a date column):
+SUM(amount) OVER (
+  ORDER BY day
+  RANGE BETWEEN INTERVAL 6 DAY PRECEDING AND CURRENT ROW
+)
+
+-- Centred 3-row window:
+AVG(temp) OVER (ORDER BY ts ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)</code></pre>
+    <div class="callout"><b>Gotcha:</b> <code>LAST_VALUE()</code> with no explicit frame returns the current row, because the default frame ends at <code>CURRENT ROW</code>. Add <code>ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING</code>.</div>
+
+    <h2 id="ctes">CTEs &amp; recursion</h2>
+<pre><code>WITH active AS (
+  SELECT user_id, MAX(login_at) AS last_seen
+  FROM logins
+  GROUP BY user_id
+),
+churned AS (
+  SELECT user_id FROM active WHERE last_seen &lt; NOW() - INTERVAL 30 DAY
+)
+SELECT * FROM churned;
+
+-- Recursive: org-chart depth
+WITH RECURSIVE org AS (
+  SELECT id, name, manager_id, 0 AS depth FROM employees WHERE manager_id IS NULL
+  UNION ALL
+  SELECT e.id, e.name, e.manager_id, o.depth + 1
+  FROM employees e JOIN org o ON e.manager_id = o.id
+)
+SELECT * FROM org;</code></pre>
+
+    <h2 id="dates">Date / time</h2>
+<pre><code>DATE_TRUNC('month', signup_ts)        -- truncate to month start
+EXTRACT(DOW FROM signup_ts)           -- day of week (0..6)
+EXTRACT(EPOCH FROM (b.ts - a.ts))     -- seconds between two timestamps
+signup_ts + INTERVAL '7 days'         -- date math
+DATE '2024-01-01' + INTERVAL 1 MONTH
+
+-- Generate a calendar (Postgres / DuckDB):
+SELECT day::date FROM generate_series(DATE '2024-01-01', DATE '2024-12-31', INTERVAL 1 DAY) AS t(day);</code></pre>
+
+    <h2 id="strings">Strings &amp; regex</h2>
+<pre><code>LOWER(s), UPPER(s), TRIM(s), LENGTH(s)
+LEFT(s, n), RIGHT(s, n), SUBSTRING(s, start, len)
+CONCAT(a, ' / ', b)                   -- NULL-safe with CONCAT_WS
+
+s LIKE 'order_%'                       -- _ = one char, % = many
+s ILIKE 'order_%'                      -- case-insensitive (Postgres)
+s ~ '^[A-Z][a-z]+$'                    -- regex (Postgres)
+REGEXP_REPLACE(s, '[^a-z0-9]+', ' ', 'gi')
+SPLIT_PART(email, '@', 2)              -- domain of email</code></pre>
+
+    <h2 id="nulls">NULLs</h2>
+<pre><code>x IS NULL          -- NEVER use x = NULL (always false)
+COALESCE(a, b, 0)  -- first non-null
+NULLIF(a, b)       -- NULL if a = b, else a   (useful: NULLIF(x, 0) before dividing)
+a IS DISTINCT FROM b  -- NULL-safe inequality (Postgres)</code></pre>
+    <div class="callout"><b>NULL in aggregation:</b> COUNT(*) counts NULLs; COUNT(col) doesn't. AVG/SUM/MIN/MAX silently ignore NULLs.</div>
+
+    <h2 id="case">CASE / conditional aggregation</h2>
+<pre><code>SELECT
+  user_id,
+  COUNT(*) FILTER (WHERE event = 'view')       AS views,
+  COUNT(*) FILTER (WHERE event = 'purchase')   AS purchases,
+  SUM(CASE WHEN event = 'purchase' THEN amount END) AS revenue
+FROM events
+GROUP BY user_id;</code></pre>
+    <p><code>FILTER (WHERE …)</code> is cleaner than <code>SUM(CASE WHEN …)</code> and Postgres / DuckDB / Snowflake all support it.</p>
+
+    <h2 id="pivot">Pivot (long → wide)</h2>
+<pre><code>SELECT
+  product_id,
+  SUM(CASE WHEN month = '2024-01' THEN revenue END) AS rev_jan,
+  SUM(CASE WHEN month = '2024-02' THEN revenue END) AS rev_feb,
+  SUM(CASE WHEN month = '2024-03' THEN revenue END) AS rev_mar
+FROM sales
+GROUP BY product_id;
+
+-- DuckDB also has native PIVOT:
+PIVOT sales ON month USING SUM(revenue) GROUP BY product_id;</code></pre>
+
+    <h2 id="topn">Top-N per group</h2>
+<pre><code>WITH ranked AS (
+  SELECT *,
+         ROW_NUMBER() OVER (PARTITION BY user_id
+                            ORDER BY value DESC, ts ASC) AS rn
+  FROM events
+)
+SELECT * FROM ranked WHERE rn &lt;= 3;</code></pre>
+    <p>Use <code>DENSE_RANK</code> instead of <code>ROW_NUMBER</code> if you want ties to share a spot.</p>
+
+    <h2 id="gaps">Gaps &amp; islands</h2>
+    <p>Classic pattern: identify runs of consecutive values (consecutive-day login streaks, status changes, etc.).</p>
+<pre><code>-- Each "island" of consecutive days gets the same anchor date.
+WITH d AS (SELECT DISTINCT user_id, login_date FROM logins)
+SELECT user_id, MAX(streak) AS longest
+FROM (
+  SELECT user_id, COUNT(*) AS streak
+  FROM (
+    SELECT user_id, login_date,
+           login_date - INTERVAL (ROW_NUMBER() OVER (
+             PARTITION BY user_id ORDER BY login_date)) DAY AS grp
+    FROM d
+  ) g
+  GROUP BY user_id, grp
+) s
+GROUP BY user_id;</code></pre>
+
+    <h2 id="running">Running totals &amp; deltas</h2>
+<pre><code>-- Cumulative revenue by day:
+SELECT day,
+       SUM(revenue) OVER (ORDER BY day) AS cum_revenue
+FROM daily_sales;
+
+-- Year-over-year growth:
+SELECT
+  EXTRACT(YEAR FROM order_date) AS yr,
+  SUM(amount) AS revenue,
+  SUM(amount) - LAG(SUM(amount)) OVER (ORDER BY EXTRACT(YEAR FROM order_date)) AS yoy_delta,
+  (SUM(amount) - LAG(SUM(amount)) OVER (ORDER BY EXTRACT(YEAR FROM order_date)))
+    * 1.0 / NULLIF(LAG(SUM(amount)) OVER (ORDER BY EXTRACT(YEAR FROM order_date)), 0) AS yoy_pct
+FROM orders
+GROUP BY 1;</code></pre>
+
+    <h2 id="percentile">Median / percentiles</h2>
+<pre><code>-- Median latency per endpoint (continuous, interpolates):
+SELECT endpoint,
+       PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50,
+       PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95
+FROM requests
+GROUP BY endpoint;
+
+-- PERCENTILE_DISC picks an actual value from the data instead of interpolating.</code></pre>
+
+    <h2 id="dedup">Deduplication</h2>
+<pre><code>-- Keep the most recent row per natural key:
+WITH ranked AS (
+  SELECT *,
+         ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY updated_at DESC) AS rn
+  FROM user_snapshots
+)
+SELECT * FROM ranked WHERE rn = 1;
+
+-- Or with QUALIFY (DuckDB / Snowflake):
+SELECT *
+FROM user_snapshots
+QUALIFY ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY updated_at DESC) = 1;</code></pre>
+
+    <h2 id="perf">Performance &amp; sanity</h2>
+    <ul>
+      <li>Always <code>EXPLAIN</code> a slow query before guessing. Look for full scans on big tables, hash joins on tiny ones, sorts with high spill.</li>
+      <li>Push filters as early as possible (in CTEs, in subqueries, before joins).</li>
+      <li>Avoid <code>SELECT *</code> on wide tables — columnar engines especially love narrow projections.</li>
+      <li><code>COUNT(DISTINCT …)</code> is exact but expensive; <code>APPROX_COUNT_DISTINCT</code> (HLL) is &lt;1% off and orders of magnitude faster.</li>
+      <li>Don't <code>ORDER BY</code> unless you need to — many engines avoid sorting otherwise.</li>
+      <li><code>EXISTS</code> vs <code>IN</code>: planner usually rewrites them the same way, but <code>EXISTS</code> is clearer for correlated subqueries.</li>
+      <li>Window-over a CTE that already aggregates instead of nesting window-over-window.</li>
+    </ul>
+  </main>
+</body>
+</html>

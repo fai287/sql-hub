@@ -1,0 +1,45 @@
+{
+  "id": "sql_second_highest_salary",
+  "type": "sql",
+  "title": "Second highest distinct salary",
+  "difficulty": "easy",
+  "tags": ["subquery", "nulls", "aggregation"],
+  "prompt": "Given an `employees` table, return the **second highest distinct** salary as a single row with a single column called `second_highest`. If there is no second-highest salary, return `NULL`.\n\n```sql\ncreate table employees (\n  id integer not null,\n  name varchar not null,\n  salary integer not null\n);\n```\n\nExamples:\n- `[100, 200, 300]` → `200`\n- `[100, 100, 100]` → `NULL`\n- `[400, 400, 250]` → `250`\n\nThe result table must always have exactly one row.",
+  "starter_code": "-- One row, one column called `second_highest`.\nSELECT\n",
+  "schema_sql": "CREATE TABLE employees (id INTEGER NOT NULL, name VARCHAR NOT NULL, salary INTEGER NOT NULL);",
+  "reference_solution": "SELECT MAX(salary) AS second_highest\nFROM employees\nWHERE salary < (SELECT MAX(salary) FROM employees);",
+  "test_cases": [
+    {
+      "name": "basic",
+      "is_sample": true,
+      "seed_sql": "INSERT INTO employees VALUES (1, 'Ada', 400), (2, 'Bo', 400), (3, 'Cy', 250), (4, 'Di', 175), (5, 'Eli', 100);",
+      "expected_columns": ["second_highest"],
+      "expected_rows": [[250]],
+      "order_matters": true
+    },
+    {
+      "name": "all_same_salary",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO employees VALUES (1, 'A', 100), (2, 'B', 100), (3, 'C', 100);",
+      "expected_columns": ["second_highest"],
+      "expected_rows": [[null]],
+      "order_matters": true
+    },
+    {
+      "name": "two_distinct",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO employees VALUES (1, 'A', 500), (2, 'B', 300);",
+      "expected_columns": ["second_highest"],
+      "expected_rows": [[300]],
+      "order_matters": true
+    },
+    {
+      "name": "single_employee",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO employees VALUES (1, 'Solo', 999);",
+      "expected_columns": ["second_highest"],
+      "expected_rows": [[null]],
+      "order_matters": true
+    }
+  ]
+}

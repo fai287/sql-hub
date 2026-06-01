@@ -1,0 +1,37 @@
+{
+  "id": "sql_missing_ids",
+  "type": "sql",
+  "title": "Find missing sequential IDs",
+  "difficulty": "easy",
+  "tags": ["anti-join", "generate-series", "data-quality"],
+  "prompt": "You have an `orders` table where `order_id` is supposed to be a contiguous integer sequence starting from 1, but some IDs are missing (likely deleted rows).\n\n```sql\ncreate table orders (\n  order_id integer not null,\n  customer varchar not null\n);\n```\n\nReturn the **missing `order_id`** values in the range `[1, MAX(order_id)]`. Output a single column `missing_id` (int), sorted ascending.\n\nIf no IDs are missing, return an empty result.\n\nHint: use `generate_series` and an anti-join.",
+  "starter_code": "-- generate_series(1, max_id) LEFT JOIN orders ... WHERE order_id IS NULL\nSELECT\n",
+  "schema_sql": "CREATE TABLE orders (order_id INTEGER NOT NULL, customer VARCHAR NOT NULL);",
+  "reference_solution": "WITH bounds AS (SELECT MAX(order_id) AS hi FROM orders),\nseq AS (SELECT CAST(g AS INTEGER) AS expected_id FROM bounds, generate_series(1, bounds.hi) AS s(g))\nSELECT expected_id AS missing_id\nFROM seq\nLEFT JOIN orders o ON o.order_id = seq.expected_id\nWHERE o.order_id IS NULL\nORDER BY expected_id;",
+  "test_cases": [
+    {
+      "name": "scattered_gaps",
+      "is_sample": true,
+      "seed_sql": "INSERT INTO orders VALUES (1, 'a'), (2, 'b'), (4, 'c'), (5, 'd'), (8, 'e'), (10, 'f');",
+      "expected_columns": ["missing_id"],
+      "expected_rows": [[3], [6], [7], [9]],
+      "order_matters": true
+    },
+    {
+      "name": "no_gaps",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO orders VALUES (1, 'a'), (2, 'b'), (3, 'c');",
+      "expected_columns": ["missing_id"],
+      "expected_rows": [],
+      "order_matters": true
+    },
+    {
+      "name": "starts_above_one",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO orders VALUES (5, 'a'), (7, 'b');",
+      "expected_columns": ["missing_id"],
+      "expected_rows": [[1], [2], [3], [4], [6]],
+      "order_matters": true
+    }
+  ]
+}

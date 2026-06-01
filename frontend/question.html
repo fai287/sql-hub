@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Hub — Question</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs/loader.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <a href="/" style="display:flex;align-items:center;gap:10px;color:inherit;">
+        <span class="logo">SH</span>
+        <span>SQL Hub</span>
+      </a>
+      <span id="title-suffix" style="color:var(--text-dim);font-weight:400;margin-left:14px;font-size:14px;"></span>
+    </div>
+    <nav class="nav">
+      <a href="/" class="active">Problems</a>
+      <a href="/cheatsheets/sql">SQL</a>
+      <a href="/cheatsheets/pyspark">PySpark</a>
+      <a href="/cheatsheets/spark-java">Spark Java</a>
+    </nav>
+    <div class="workbench-actions">
+      <button id="reset">Reset</button>
+      <button id="show-solution" disabled title="Available after 3 failed runs">Show solution</button>
+      <button id="run" class="primary">▶ Run</button>
+    </div>
+  </header>
+
+  <div class="workbench">
+    <section class="panel">
+      <div class="panel-header">
+        <span>Problem</span>
+        <span id="meta"></span>
+      </div>
+      <div class="panel-body">
+        <div id="prompt" class="prompt"></div>
+        <div id="schema-section" style="margin-top:12px;"></div>
+        <div id="solution-section" style="display:none;margin-top:16px;">
+          <h3 style="font-size:13px;color:#8b949e;">Reference solution</h3>
+          <pre><code id="solution-code"></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <span id="editor-label">Solution</span>
+        <span id="case-summary"></span>
+      </div>
+      <div id="editor" class="editor-container"></div>
+      <div id="results" class="results">
+        <span style="color:#8b949e;">Press <b>Run</b> (or Ctrl+Enter) to evaluate against all test cases.</span>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const qid = location.pathname.split("/").pop();
+    let question = null;
+    let editor = null;
+    const STORAGE_KEY = `sqlhub:${qid}`;
+    const FAIL_KEY = `sqlhub:${qid}:fails`;
+    let failCount = parseInt(localStorage.getItem(FAIL_KEY) || "0", 10);
+
+    function escape(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    async function loadQuestion() {
+      const r = await fetch(`/api/questions/${qid}`);
+      question = await r.json();
+      document.getElementById("title-suffix").textContent = "— " + question.title;
+      document.getElementById("meta").innerHTML =
+        `<span class="badge ${question.type}">${question.type}</span> ` +
+        `<span class="badge ${question.difficulty}">${question.difficulty}</span>`;
+      document.getElementById("prompt").innerHTML = marked.parse(question.prompt);
+      document.getElementById("case-summary").textContent =
+        `${question.sample_cases.length} visible · ${question.hidden_test_count} hidden`;
+      renderSchema();
+      document.getElementById("editor-label").textContent =
+        question.type === "sql" ? "SQL (DuckDB / Postgres-like)" : "PySpark — define solve(spark, **dfs)";
+      updateSolutionButton();
+      initEditor();
+    }
+
+    function renderSchema() {
+      const el = document.getElementById("schema-section");
+      let html = "";
+      if (question.type === "sql") {
+        html += `<h3 style="font-size:13px;color:#8b949e;">Tables</h3>
+          <pre><code>${escape(question.schema_sql)}</code></pre>`;
+        question.sample_cases.forEach(c => {
+          html += `<h3 style="font-size:13px;color:#8b949e;">Visible test: ${escape(c.name)}</h3>`;
+          html += `<pre><code>${escape(c.seed_sql)}</code></pre>`;
+          html += `<div style="color:#8b949e;font-size:12px;">Expected output:</div>`;
+          html += renderTable(c.expected_columns, c.expected_rows);
+        });
+      } else {
+        html += `<h3 style="font-size:13px;color:#8b949e;">Input schemas</h3>`;
+        for (const [name, sch] of Object.entries(question.input_schemas || {})) {
+          html += `<div><b>${escape(name)}</b> — <code>${escape(sch)}</code></div>`;
+        }
+        question.sample_cases.forEach(c => {
+          html += `<h3 style="font-size:13px;color:#8b949e;margin-top:14px;">Visible test: ${escape(c.name)}</h3>`;
+          for (const [name, rows] of Object.entries(c.input_datasets)) {
+            const cols = (question.input_schemas[name] || "").split(",").map(s => s.trim().split(/\s+/)[0]);
+            html += `<div style="color:#8b949e;font-size:12px;">${escape(name)} (${rows.length} rows)</div>`;
+            html += renderTable(cols, rows.slice(0, 8));
+          }
+          html += `<div style="color:#8b949e;font-size:12px;">Expected output:</div>`;
+          html += renderTable(c.expected_columns, c.expected_rows);
+        });
+      }
+      el.innerHTML = html;
+    }
+
+    function renderTable(cols, rows) {
+      if (!rows || rows.length === 0) {
+        return `<div style="color:#8b949e;font-size:12px;padding:4px 0;">(empty)</div>`;
+      }
+      return `<table class="result-table">
+        <thead><tr>${cols.map(c => `<th>${escape(c)}</th>`).join("")}</tr></thead>
+        <tbody>${rows.map(r => `<tr>${r.map(v => `<td>${escape(v ?? "NULL")}</td>`).join("")}</tr>`).join("")}</tbody>
+      </table>`;
+    }
+
+    function initEditor() {
+      require.config({ paths: { vs: "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs" }});
+      require(["vs/editor/editor.main"], () => {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        editor = monaco.editor.create(document.getElementById("editor"), {
+          value: saved ?? question.starter_code,
+          language: question.type === "sql" ? "sql" : "python",
+          theme: "vs-dark",
+          fontSize: 13,
+          minimap: { enabled: false },
+          automaticLayout: true,
+          scrollBeyondLastLine: false
+        });
+        editor.onDidChangeModelContent(() => {
+          localStorage.setItem(STORAGE_KEY, editor.getValue());
+        });
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, run);
+      });
+    }
+
+    async function run() {
+      const code = editor.getValue();
+      const resultsEl = document.getElementById("results");
+      resultsEl.innerHTML = `<span style="color:#8b949e;">Running…</span>`;
+      try {
+        const r = await fetch(`/api/questions/${qid}/submit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code })
+        });
+        const result = await r.json();
+        if (!result.passed) {
+          failCount += 1;
+          localStorage.setItem(FAIL_KEY, failCount);
+          updateSolutionButton();
+        } else {
+          failCount = 0;
+          localStorage.setItem(FAIL_KEY, "0");
+        }
+        renderResult(result);
+      } catch (err) {
+        resultsEl.innerHTML = `<pre class="error">${escape(err.message)}</pre>`;
+      }
+    }
+
+    function renderResult(res) {
+      const passCount = res.results.filter(r => r.passed).length;
+      const total = res.results.length;
+      let html = `<div style="margin-bottom:10px;">
+        <span class="status ${res.passed ? "pass" : "fail"}">${res.passed ? "ALL PASS" : "FAIL"}</span>
+        <span style="color:#8b949e;margin-left:10px;">${passCount} / ${total} cases</span>
+      </div>`;
+
+      html += `<div class="case-list">`;
+      res.results.forEach(c => {
+        const cls = c.passed ? "pass" : "fail";
+        html += `<div class="case ${cls}">
+          <div class="case-header">
+            <span class="status ${cls}">${c.passed ? "PASS" : "FAIL"}</span>
+            <span class="case-name">${escape(c.name)}</span>
+            ${c.is_sample ? '' : '<span class="case-hidden">hidden</span>'}
+            ${c.order_matters ? '<span class="case-hidden">order matters</span>' : ''}
+          </div>`;
+        if (c.error) {
+          html += `<pre class="error">${escape(c.error)}</pre>`;
+        }
+        if (c.is_sample && (!c.passed || (c.actual_rows.length || c.expected_rows.length))) {
+          html += `<div class="two-tables">
+            <div>
+              <div style="color:#8b949e;font-size:12px;">Your output (${c.actual_rows.length})</div>
+              ${renderTable(c.actual_columns, c.actual_rows)}
+            </div>
+            <div>
+              <div style="color:#8b949e;font-size:12px;">Expected (${c.expected_rows.length})</div>
+              ${renderTable(c.expected_columns, c.expected_rows)}
+            </div>
+          </div>`;
+        }
+        html += `</div>`;
+      });
+      html += `</div>`;
+      document.getElementById("results").innerHTML = html;
+    }
+
+    function updateSolutionButton() {
+      const btn = document.getElementById("show-solution");
+      if (failCount >= 3) {
+        btn.disabled = false;
+        btn.title = "Reveal reference solution";
+      } else {
+        btn.disabled = true;
+        btn.title = `Available after ${3 - failCount} more failed run(s)`;
+      }
+    }
+
+    async function showSolution() {
+      if (document.getElementById("show-solution").disabled) return;
+      if (!confirm("Reveal the reference solution? You can still keep practicing.")) return;
+      const r = await fetch(`/api/questions/${qid}/solution`);
+      if (!r.ok) { alert("No solution available."); return; }
+      const data = await r.json();
+      document.getElementById("solution-code").textContent = data.reference_solution;
+      document.getElementById("solution-section").style.display = "block";
+    }
+
+    document.getElementById("run").addEventListener("click", run);
+    document.getElementById("show-solution").addEventListener("click", showSolution);
+    document.getElementById("reset").addEventListener("click", () => {
+      if (!confirm("Reset solution to starter code?")) return;
+      editor.setValue(question.starter_code);
+      localStorage.removeItem(STORAGE_KEY);
+    });
+
+    loadQuestion();
+  </script>
+</body>
+</html>

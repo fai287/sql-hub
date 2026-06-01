@@ -1,0 +1,45 @@
+{
+  "id": "sql_yoy_growth",
+  "type": "sql",
+  "title": "Year-over-year revenue growth",
+  "difficulty": "medium",
+  "tags": ["window-function", "lag", "analytics", "date-truncation"],
+  "prompt": "You have an `orders` table:\n\n```sql\ncreate table orders (\n  order_id integer not null,\n  order_date date not null,\n  amount integer not null\n);\n```\n\nReturn one row per year with:\n\n- `year` (int)\n- `revenue` (int, sum of amount)\n- `yoy_growth_pct` (double, rounded to 1 decimal place) — percentage change vs. previous year. The earliest year has `NULL`.\n\nFormula: `(this_year - prev_year) * 100.0 / prev_year`.\n\nSort by `year` ascending.",
+  "starter_code": "-- Aggregate by year, then use LAG to compare to previous year.\nSELECT\n",
+  "schema_sql": "CREATE TABLE orders (order_id INTEGER NOT NULL, order_date DATE NOT NULL, amount INTEGER NOT NULL);",
+  "reference_solution": "WITH yearly AS (\n  SELECT CAST(EXTRACT(YEAR FROM order_date) AS INTEGER) AS year, SUM(amount) AS revenue\n  FROM orders GROUP BY 1\n)\nSELECT year, CAST(revenue AS INTEGER) AS revenue,\n       ROUND((revenue - LAG(revenue) OVER (ORDER BY year)) * 100.0 / LAG(revenue) OVER (ORDER BY year), 1) AS yoy_growth_pct\nFROM yearly\nORDER BY year;",
+  "test_cases": [
+    {
+      "name": "three_year_growth",
+      "is_sample": true,
+      "seed_sql": "INSERT INTO orders VALUES (1, DATE '2022-03-01', 100), (2, DATE '2022-06-15', 50), (3, DATE '2023-01-10', 200), (4, DATE '2023-08-20', 100), (5, DATE '2024-02-05', 450);",
+      "expected_columns": ["year", "revenue", "yoy_growth_pct"],
+      "expected_rows": [
+        [2022, 150, null],
+        [2023, 300, 100.0],
+        [2024, 450, 50.0]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "decline",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO orders VALUES (1, DATE '2020-05-01', 1000), (2, DATE '2021-05-01', 800), (3, DATE '2022-05-01', 600);",
+      "expected_columns": ["year", "revenue", "yoy_growth_pct"],
+      "expected_rows": [
+        [2020, 1000, null],
+        [2021, 800, -20.0],
+        [2022, 600, -25.0]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "single_year",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO orders VALUES (1, DATE '2024-01-01', 500);",
+      "expected_columns": ["year", "revenue", "yoy_growth_pct"],
+      "expected_rows": [[2024, 500, null]],
+      "order_matters": true
+    }
+  ]
+}

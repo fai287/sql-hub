@@ -1,0 +1,45 @@
+{
+  "id": "sql_telecom_10min",
+  "type": "sql",
+  "title": "Telecom: clients with 10+ minutes of talk time",
+  "difficulty": "medium",
+  "tags": ["join", "union", "group-by", "analytics"],
+  "prompt": "A telecommunications company wants to find which of their clients talked for **at least 10 minutes total** on the phone, so they can offer them a new contract.\n\nYou are given two tables, `phones` and `calls`.\n\n```sql\ncreate table phones (\n  name varchar(20) not null unique,\n  phone_number integer not null unique\n);\n\ncreate table calls (\n  id integer not null,\n  caller integer not null,\n  callee integer not null,\n  duration integer not null,\n  unique(id)\n);\n```\n\nEach row of `phones` describes one client: name and phone number. Each row of `calls` describes one call: `id`, `caller` phone number, `callee` phone number, and `duration` in minutes.\n\nWrite a SQL query that returns the names of all clients whose **total talk time** (as caller OR callee) is **at least 10 minutes**. The output should contain a single column `name`, sorted alphabetically.",
+  "starter_code": "-- Return one column `name`, alphabetical.\nSELECT\nFROM\n;\n",
+  "schema_sql": "CREATE TABLE phones (name VARCHAR NOT NULL, phone_number INTEGER NOT NULL); CREATE TABLE calls (id INTEGER NOT NULL, caller INTEGER NOT NULL, callee INTEGER NOT NULL, duration INTEGER NOT NULL);",
+  "reference_solution": "WITH legs AS (\n  SELECT caller AS phone, duration FROM calls\n  UNION ALL\n  SELECT callee, duration FROM calls\n)\nSELECT p.name\nFROM phones p\nJOIN legs ON p.phone_number = legs.phone\nGROUP BY p.name\nHAVING SUM(legs.duration) >= 10\nORDER BY p.name;",
+  "test_cases": [
+    {
+      "name": "example_from_problem",
+      "is_sample": true,
+      "seed_sql": "INSERT INTO phones VALUES ('Jack', 1234), ('Lena', 3333), ('Mark', 9999), ('Anna', 7582); INSERT INTO calls VALUES (25, 1234, 7582, 8), (7, 9999, 7582, 1), (18, 9999, 3333, 4), (2, 7582, 3333, 3), (3, 3333, 1234, 1), (21, 3333, 1234, 1);",
+      "expected_columns": ["name"],
+      "expected_rows": [["Anna"], ["Jack"]],
+      "order_matters": true
+    },
+    {
+      "name": "all_below_threshold",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO phones VALUES ('Aki', 1111), ('Ben', 2222), ('Cleo', 3333); INSERT INTO calls VALUES (1, 1111, 2222, 3), (2, 2222, 3333, 4), (3, 3333, 1111, 2);",
+      "expected_columns": ["name"],
+      "expected_rows": [],
+      "order_matters": true
+    },
+    {
+      "name": "exactly_ten_minutes",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO phones VALUES ('Ada', 1000), ('Bo', 2000); INSERT INTO calls VALUES (1, 1000, 2000, 10);",
+      "expected_columns": ["name"],
+      "expected_rows": [["Ada"], ["Bo"]],
+      "order_matters": true
+    },
+    {
+      "name": "duplicate_pair_calls",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO phones VALUES ('Mia', 5000), ('Noa', 6000), ('Ola', 7000); INSERT INTO calls VALUES (1, 5000, 6000, 6), (2, 6000, 5000, 5), (3, 5000, 7000, 1), (4, 7000, 6000, 2);",
+      "expected_columns": ["name"],
+      "expected_rows": [["Mia"], ["Noa"]],
+      "order_matters": true
+    }
+  ]
+}

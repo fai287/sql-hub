@@ -1,0 +1,53 @@
+{
+  "id": "spark_skewed_join_salting",
+  "type": "spark",
+  "title": "Skewed join with salting",
+  "difficulty": "hard",
+  "tags": ["join", "skew", "salting", "performance"],
+  "prompt": "You are joining a heavily-skewed fact `events` with a small dim `weights` and need to sum `value * weight` per key.\n\n- `events(key STRING, value DOUBLE)` — one `key` value `\"hot\"` holds the overwhelming majority of rows. A naïve hash-join will send all of `\"hot\"`'s rows to one reducer and stall.\n- `weights(key STRING, weight DOUBLE)`\n\nReturn `key` and `weighted_total = sum(value * weight)`, sorted by `key`.\n\n**Salting technique** (for context — only correctness is graded):\n\n1. Add a random salt `r` to each row of `events`: `salted_key = key + ':' + r`.\n2. Replicate every row of `weights` once per salt value: `cross join (0..N-1) AS r`.\n3. Join on `salted_key`, then aggregate by the original `key`.\n\nThis trades extra rows in `weights` (small) for a balanced shuffle on the big side.",
+  "starter_code": "from pyspark.sql import functions as F\n\ndef solve(spark, events, weights):\n    SALTS = 8\n    salted_events = events.withColumn('salt', (F.rand() * SALTS).cast('int')) \\\n        .withColumn('skey', F.concat_ws(':', 'key', 'salt'))\n    salted_weights = weights.crossJoin(\n        spark.range(SALTS).withColumnRenamed('id', 'salt')\n    ).withColumn('skey', F.concat_ws(':', 'key', 'salt'))\n    return (salted_events.join(salted_weights.drop('key'), 'skey')\n        .groupBy('key')\n        .agg(F.round(F.sum(F.col('value') * F.col('weight')), 2).alias('weighted_total'))\n        .orderBy('key'))\n",
+  "reference_solution": "from pyspark.sql import functions as F\n\ndef solve(spark, events, weights):\n    SALTS = 8\n    salted_events = events.withColumn('salt', (F.rand() * SALTS).cast('int')) \\\n        .withColumn('skey', F.concat_ws(':', 'key', 'salt'))\n    salted_weights = weights.crossJoin(\n        spark.range(SALTS).withColumnRenamed('id', 'salt')\n    ).withColumn('skey', F.concat_ws(':', 'key', 'salt'))\n    return (salted_events.join(salted_weights.drop('key'), 'skey')\n        .groupBy('key')\n        .agg(F.round(F.sum(F.col('value') * F.col('weight')), 2).alias('weighted_total'))\n        .orderBy('key'))",
+  "input_schemas": {
+    "events": "key STRING, value DOUBLE",
+    "weights": "key STRING, weight DOUBLE"
+  },
+  "test_cases": [
+    {
+      "name": "skewed_hot_key",
+      "is_sample": true,
+      "input_datasets": {
+        "events": [
+          ["hot", 1.0], ["hot", 2.0], ["hot", 3.0], ["hot", 4.0], ["hot", 5.0],
+          ["hot", 6.0], ["hot", 7.0], ["hot", 8.0], ["hot", 9.0], ["hot", 10.0],
+          ["cold", 100.0], ["warm", 50.0]
+        ],
+        "weights": [
+          ["hot", 2.0], ["cold", 0.5], ["warm", 1.5]
+        ]
+      },
+      "expected_columns": ["key", "weighted_total"],
+      "expected_rows": [
+        ["cold", 50.0],
+        ["hot", 110.0],
+        ["warm", 75.0]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "no_overlap_key_excluded",
+      "is_sample": false,
+      "input_datasets": {
+        "events": [
+          ["a", 10.0], ["a", 20.0], ["b", 5.0], ["ghost", 99.0]
+        ],
+        "weights": [["a", 1.5], ["b", 2.0]]
+      },
+      "expected_columns": ["key", "weighted_total"],
+      "expected_rows": [
+        ["a", 45.0],
+        ["b", 10.0]
+      ],
+      "order_matters": true
+    }
+  ]
+}

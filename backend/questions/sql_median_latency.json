@@ -1,0 +1,35 @@
+{
+  "id": "sql_median_latency",
+  "type": "sql",
+  "title": "Median &amp; p95 latency per endpoint",
+  "difficulty": "medium",
+  "tags": ["percentile", "aggregation", "analytics"],
+  "prompt": "You have a `requests` table:\n\n```sql\ncreate table requests (\n  endpoint varchar not null,\n  latency_ms integer not null\n);\n```\n\nFor each endpoint, compute the **median (p50) and p95 latency** using a continuous percentile (interpolated), **rounded to 2 decimals**. Return:\n\n- `endpoint` (string)\n- `p50` (double)\n- `p95` (double)\n\nSorted by `endpoint` ascending.\n\nHint: `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY latency_ms)`.",
+  "starter_code": "-- PERCENTILE_CONT is the analytics-engineer's median.\nSELECT\n",
+  "schema_sql": "CREATE TABLE requests (endpoint VARCHAR NOT NULL, latency_ms INTEGER NOT NULL);",
+  "reference_solution": "SELECT endpoint,\n       ROUND(PERCENTILE_CONT(0.5)  WITHIN GROUP (ORDER BY latency_ms), 2) AS p50,\n       ROUND(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms), 2) AS p95\nFROM requests\nGROUP BY endpoint\nORDER BY endpoint;",
+  "test_cases": [
+    {
+      "name": "two_endpoints",
+      "is_sample": true,
+      "seed_sql": "INSERT INTO requests VALUES ('/checkout', 100), ('/checkout', 200), ('/checkout', 300), ('/checkout', 400), ('/checkout', 500), ('/login', 50), ('/login', 60), ('/login', 70), ('/login', 80), ('/login', 90);",
+      "expected_columns": ["endpoint", "p50", "p95"],
+      "expected_rows": [
+        ["/checkout", 300.0, 480.0],
+        ["/login", 70.0, 88.0]
+      ],
+      "order_matters": true
+    },
+    {
+      "name": "single_value_endpoint",
+      "is_sample": false,
+      "seed_sql": "INSERT INTO requests VALUES ('/health', 5), ('/api', 10), ('/api', 30);",
+      "expected_columns": ["endpoint", "p50", "p95"],
+      "expected_rows": [
+        ["/api", 20.0, 29.0],
+        ["/health", 5.0, 5.0]
+      ],
+      "order_matters": true
+    }
+  ]
+}
